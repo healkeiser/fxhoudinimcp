@@ -1462,6 +1462,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#fxhoudinimcp.server.tool_error_message" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;tool_error_message
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2419,6 +2430,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#fxhoudinimcp.server.tool_error_message" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;tool_error_message
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2611,6 +2633,14 @@ that knows.</p>
                 </div>
               </td>
             </tr>
+            <tr class="doc-section-item">
+              <td><code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-function&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-function-name&quot;&gt;tool_error_message&lt;/span&gt; (&lt;code&gt;fxhoudinimcp.server.tool_error_message&lt;/code&gt;)" href="./#fxhoudinimcp.server.tool_error_message">tool_error_message</a></code></td>
+              <td>
+                <div class="doc-md-description">
+                  <p>The text the model reads for a failed tool or resource.</p>
+                </div>
+              </td>
+            </tr>
       </tbody>
     </table>
 
@@ -2689,6 +2719,28 @@ node card is about a third whitespace, paid on every call.</p>
     <div class="doc doc-contents ">
 
         <p>Manage the Houdini bridge connection lifecycle.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="fxhoudinimcp.server.tool_error_message" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">tool_error_message</span>
+
+
+<a href="#fxhoudinimcp.server.tool_error_message" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">tool_error_message</span><span class="p">(</span><span class="n"><span title="fxhoudinimcp.server.tool_error_message(exc)">exc</span></span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/exceptions.html#Exception">Exception</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The text the model reads for a failed tool or resource.</p>
+<p>mcp 2 shows the model only "Error executing tool X" for anything but a
+ToolError, so "Cannot connect to Houdini" or Houdini's own refusal was lost.</p>
 
 
     </div>
