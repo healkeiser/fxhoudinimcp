@@ -73,6 +73,29 @@ def test_client_command_uses_absolute_interpreter():
     assert command[1:] == ["-m", "fxhoudinimcp"]
 
 
+def test_client_command_takes_the_studio_command(monkeypatch):
+    """A rez or conda wrapper is registered as given, not the cached interpreter."""
+    command = ["C:/rez/rez.exe", "env", "fxhoudinimcp", "--", "fxhoudinimcp"]
+    monkeypatch.setenv(inst.CLIENT_COMMAND_ENV, json.dumps(command))
+
+    assert inst.client_command() == command
+    assert inst.claude_code_add_argv()[-len(command) :] == command
+
+
+@pytest.mark.parametrize("value", ["not json", "[]", '"fxhoudinimcp"', '["rez", 3]', '["rez", ""]'])
+def test_client_command_refuses_an_unusable_studio_command(monkeypatch, value):
+    monkeypatch.setenv(inst.CLIENT_COMMAND_ENV, value)
+
+    with pytest.raises(SystemExit, match=inst.CLIENT_COMMAND_ENV):
+        inst.client_command()
+
+
+def test_client_command_ignores_an_empty_studio_command(monkeypatch):
+    monkeypatch.setenv(inst.CLIENT_COMMAND_ENV, "  ")
+
+    assert inst.client_command() == [sys.executable, "-m", "fxhoudinimcp"]
+
+
 def test_claude_code_argv_separates_options_from_command():
     """Everything after `--` is passed to the server untouched.
 
@@ -402,7 +425,7 @@ def test_genuine_failure_is_reported(monkeypatch):
 
 
 def test_current_command_parses_the_human_output(monkeypatch):
-    """`claude mcp get` prints for humans, so only the Command: line is read."""
+    """`claude mcp get` prints for humans, so only Command: and Args: are read."""
     output = (
         "fxhoudini:\n"
         "  Scope: User config\n"
@@ -415,7 +438,10 @@ def test_current_command_parses_the_human_output(monkeypatch):
         "run",
         lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=output),
     )
-    assert inst.claude_code_current_command() == "C:\\Program Files\\Python311\\python.exe"
+    assert (
+        inst.claude_code_current_command()
+        == "C:\\Program Files\\Python311\\python.exe -m fxhoudinimcp"
+    )
 
 
 def test_current_command_none_when_not_registered(monkeypatch):
@@ -507,7 +533,9 @@ def test_a_stale_entry_is_repointed_not_reported(monkeypatch, capsys):
 def test_an_already_correct_entry_is_left_alone(monkeypatch):
     """Nothing to repoint, and nothing removed: no churn on a good config."""
     monkeypatch.setattr(inst, "claude_code_available", lambda: True)
-    monkeypatch.setattr(inst, "claude_code_current_command", lambda: inst.client_command()[0])
+    monkeypatch.setattr(
+        inst, "claude_code_current_command", lambda: " ".join(inst.client_command())
+    )
     calls = _runs(monkeypatch, 1)
 
     lines = inst.install_claude_code(dry_run=False)
@@ -843,3 +871,19 @@ def test_cline_entry_goes_where_cline_reads_it():
     # Issue #130: Cline 3 reads ~/.cline/data/settings, not VS Code's globalStorage.
     path = inst.JSON_CLIENTS["cline"][3]
     assert path == ("~", ".cline", "data", "settings", "cline_mcp_settings.json")
+
+
+def test_a_studio_command_differing_in_its_arguments_is_repointed(monkeypatch):
+    """Same rez executable, another request: the old one must not stay."""
+    monkeypatch.setenv(
+        inst.CLIENT_COMMAND_ENV, json.dumps(["C:/rez/rez.exe", "env", "fxhoudinimcp-3"])
+    )
+    monkeypatch.setattr(
+        inst, "claude_code_current_command", lambda: "C:/rez/rez.exe env fxhoudinimcp-2"
+    )
+    calls = _runs(monkeypatch, 0)
+
+    lines = inst.repoint_claude_code()
+
+    assert [c[:3] for c in calls] == [["claude", "mcp", "remove"], ["claude", "mcp", "add"]]
+    assert any("fxhoudinimcp-3" in line for line in lines)

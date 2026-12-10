@@ -54,6 +54,11 @@ from fxhoudinimcp.houdini_package import (
 # The name the server is registered under with MCP clients.
 SERVER_NAME = "fxhoudini"
 
+# A JSON array naming the command clients run instead of `<python> -m
+# fxhoudinimcp`, for a studio that starts the server through a wrapper (rez,
+# conda): there, sys.executable is a cached interpreter without this package.
+CLIENT_COMMAND_ENV = "FXHOUDINIMCP_CLIENT_COMMAND"
+
 
 def client_command() -> list[str]:
     """The argv an MCP client should run to start this server.
@@ -63,8 +68,27 @@ def client_command() -> list[str]:
     against a PATH that may not contain the Python this package is installed
     into. That failure surfaces only as "disconnected", which is why the README
     had to explain it; an absolute path removes the class of problem.
+
+    Raises:
+        SystemExit: FXHOUDINIMCP_CLIENT_COMMAND is set but not a non-empty
+            JSON array of strings.
     """
-    return [sys.executable, "-m", "fxhoudinimcp"]
+    override = os.environ.get(CLIENT_COMMAND_ENV, "").strip()
+    if not override:
+        return [sys.executable, "-m", "fxhoudinimcp"]
+    try:
+        command = json.loads(override)
+    except ValueError:
+        command = None
+    if not (
+        isinstance(command, list) and command and all(isinstance(a, str) and a for a in command)
+    ):
+        raise SystemExit(
+            f"{CLIENT_COMMAND_ENV} must be a JSON array of strings, such as "
+            f'["C:/rez/rez.exe", "env", "fxhoudinimcp", "--", "fxhoudinimcp"]; '
+            f"it is {override!r}."
+        )
+    return command
 
 
 def _app_data() -> Path | None:
@@ -336,8 +360,10 @@ def install_json_client(key: str, config: Path, command: list[str], dry_run: boo
     if dry_run:
         lines.append(f"  Would update {config}")
         if already is not None:
-            old = already.get("command")
-            lines.append(f"          repointing command from {old!r} to {command[0]!r}")
+            old = " ".join([str(already.get("command", "")), *map(str, already.get("args") or [])])
+            lines.append(
+                f"          repointing command from {old.strip()!r} to {' '.join(command)!r}"
+            )
             lines.append("          keeping every other key in the entry")
         lines += pinned_port_warning(already)
         return lines
@@ -420,20 +446,24 @@ def client_present_for_install(key: str) -> bool:
 
 
 def claude_code_current_command() -> str | None:
-    """The command Claude Code has registered for us, if any.
+    """The command line Claude Code has registered for us, if any.
 
     Read with `claude mcp get`, whose output is meant for humans, so this only
-    looks for the "Command:" line rather than trying to parse the whole thing.
+    joins its "Command:" and "Args:" lines rather than parsing the whole thing.
+    The arguments count: a studio command differs from another in them alone.
     Returns None when the server is not registered or the output is unfamiliar.
     """
     result = run_cli(["claude", "mcp", "get", SERVER_NAME])
     if result.returncode != 0:
         return None
+    found: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("Command:"):
-            return stripped.split(":", 1)[1].strip()
-    return None
+        key, _, value = line.strip().partition(":")
+        if key in ("Command", "Args") and key not in found:
+            found[key] = value.strip()
+    if "Command" not in found:
+        return None
+    return " ".join(filter(None, [found["Command"], found.get("Args", "")]))
 
 
 def _first_line(result: subprocess.CompletedProcess) -> str:
@@ -485,9 +515,9 @@ def repoint_claude_code() -> list[str]:
     old value is read and reported before anything changes.
     """
     current = claude_code_current_command()
-    wanted = client_command()[0]
+    wanted = " ".join(client_command())
     if current == wanted:
-        return ["  Claude Code already points at this Python. Nothing to do."]
+        return ["  Claude Code already runs this command. Nothing to do."]
 
     removal = claude_code_remove_argv()
     result = run_cli(removal)
