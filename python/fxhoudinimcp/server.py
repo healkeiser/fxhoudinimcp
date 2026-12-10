@@ -20,12 +20,20 @@ from contextlib import asynccontextmanager
 from fxhoudinimcp._loader import load_markdown
 
 # Third-party
-from fxhoudinimcp._sdk import Server, build_server, forbid_unknown_arguments, report_progress
+from fxhoudinimcp._sdk import (
+    ProtocolError,
+    Server,
+    ToolError,
+    build_server,
+    forbid_unknown_arguments,
+    report_progress,
+)
 from fxhoudinimcp._version import __version__
 
 # Internal
 from fxhoudinimcp.bridge import HoudiniBridge, find_servers
 from fxhoudinimcp.compat import compatibility_warning
+from fxhoudinimcp.errors import FXHoudiniError
 from fxhoudinimcp.node_versions import staleness_warning
 
 logger = logging.getLogger(__name__)
@@ -231,6 +239,17 @@ def compact_json(result: dict) -> str:
     return json.dumps(_trim(result), separators=(",", ":"), ensure_ascii=False, default=str)
 
 
+def tool_error_message(exc: Exception) -> str:
+    """The text the model reads for a failed tool.
+
+    mcp 2 shows the model only "Error executing tool X" for anything but a
+    ToolError, so "Cannot connect to Houdini" or Houdini's own refusal was lost.
+    """
+    if isinstance(exc, FXHoudiniError):
+        return str(exc)
+    return f"{type(exc).__name__}: {exc}"
+
+
 _sdk_tool = mcp.tool
 
 
@@ -245,7 +264,15 @@ def _compact_tool(*args, **kwargs):
     def decorator(function):
         @functools.wraps(function)
         async def compact(*call_args, **call_kwargs):
-            result = await function(*call_args, **call_kwargs)
+            try:
+                result = await function(*call_args, **call_kwargs)
+            except (ToolError, ProtocolError):
+                raise
+            except Exception as exc:
+                if not isinstance(exc, FXHoudiniError):
+                    # Not a refusal we wrote: keep the traceback for the bug report.
+                    logger.warning("Tool %s failed", function.__name__, exc_info=True)
+                raise ToolError(tool_error_message(exc)) from exc
             return compact_json(result) if isinstance(result, dict) else result
 
         # Resolved against the tool's own module: inspect.signature follows
