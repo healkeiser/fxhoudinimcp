@@ -54,6 +54,11 @@ from fxhoudinimcp.houdini_package import (
 # The name the server is registered under with MCP clients.
 SERVER_NAME = "fxhoudini"
 
+# A JSON array naming the command clients run instead of `<python> -m
+# fxhoudinimcp`, for a studio that starts the server through a wrapper (rez,
+# conda): there, sys.executable is a cached interpreter without this package.
+CLIENT_COMMAND_ENV = "FXHOUDINIMCP_CLIENT_COMMAND"
+
 
 def client_command() -> list[str]:
     """The argv an MCP client should run to start this server.
@@ -63,8 +68,27 @@ def client_command() -> list[str]:
     against a PATH that may not contain the Python this package is installed
     into. That failure surfaces only as "disconnected", which is why the README
     had to explain it; an absolute path removes the class of problem.
+
+    Raises:
+        SystemExit: FXHOUDINIMCP_CLIENT_COMMAND is set but not a non-empty
+            JSON array of strings.
     """
-    return [sys.executable, "-m", "fxhoudinimcp"]
+    override = os.environ.get(CLIENT_COMMAND_ENV, "").strip()
+    if not override:
+        return [sys.executable, "-m", "fxhoudinimcp"]
+    try:
+        command = json.loads(override)
+    except ValueError:
+        command = None
+    if not (
+        isinstance(command, list) and command and all(isinstance(a, str) and a for a in command)
+    ):
+        raise SystemExit(
+            f"{CLIENT_COMMAND_ENV} must be a JSON array of strings, such as "
+            f'["C:/rez/rez.exe", "env", "fxhoudinimcp", "--", "fxhoudinimcp"]; '
+            f"it is {override!r}."
+        )
+    return command
 
 
 def _app_data() -> Path | None:

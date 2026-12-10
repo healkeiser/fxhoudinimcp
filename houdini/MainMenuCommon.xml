@@ -74,6 +74,30 @@ port = mcp.get_port()
 # which means it needs no packages directory and cannot be made ambiguous.
 recommended = "python -m fxhoudinimcp install --client-only"
 
+# A studio that starts the server through a wrapper (rez, conda) names it in
+# install.CLIENT_COMMAND_ENV. Its command is absolute, so it is safe to hand
+# out ready to paste; and when the studio also puts fxhoudinimcp on this
+# Houdini's path, this dialog registers it itself.
+import json
+import os
+import shlex
+import subprocess
+
+try:
+    studio_command = json.loads(os.environ.get("FXHOUDINIMCP_CLIENT_COMMAND") or "null")
+except ValueError:
+    studio_command = None
+if not (isinstance(studio_command, list) and studio_command):
+    studio_command = None
+installer = None
+if studio_command:
+    join = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    recommended = join(["claude", "mcp", "add", "--scope", "user", "fxhoudini", "--", *studio_command])
+    try:
+        from fxhoudinimcp import install as installer
+    except ImportError:
+        pass
+
 summary = [f"This Houdini session serves MCP on port {port}."]
 
 if not mcp.is_running():
@@ -118,7 +142,7 @@ details = [
     "",
     "What it does: registers the server with every client it finds -- Claude",
     "Code, Claude Desktop, Codex, Copilot CLI, Gemini CLI, Cursor, Windsurf,",
-    "VS Code, Cline -- using the absolute path of the Python you ran it with.",
+    "VS Code, Cline -- with the command that starts the server on this machine.",
     "Houdini is left alone (--client-only). Add --dry-run to see what it would",
     "change, or --client NAME for one client only (claude-code, claude-desktop,",
     "codex, copilot, gemini, cursor, windsurf, vscode, cline).",
@@ -170,16 +194,46 @@ except Exception:
     # selectable in the details pane either way.
     pass
 
-hou.ui.displayMessage(
-    "\n".join(summary),
-    title="FXHoudini-MCP: Connect a Client",
-    details="\n".join(details),
-    details_label="Show commands",
-    # Expanded, because the whole point is to copy text out of it. The details
-    # pane is a selectable text area, so this is what makes the commands
-    # copyable rather than just readable.
-    details_expanded=True,
-)
+if installer is None:
+    hou.ui.displayMessage(
+        "\n".join(summary),
+        title="FXHoudini-MCP: Connect a Client",
+        details="\n".join(details),
+        details_label="Show commands",
+        # Expanded, because the whole point is to copy text out of it. The
+        # details pane is a selectable text area, so this is what makes the
+        # commands copyable rather than just readable.
+        details_expanded=True,
+    )
+else:
+    summary += [
+        "",
+        "Register now writes this studio's command into every MCP client found",
+        "on this machine: Claude Desktop, Claude Code and the others.",
+    ]
+    choice = hou.ui.displayMessage(
+        "\n".join(summary),
+        buttons=("Register now", "Close"),
+        default_choice=0,
+        close_choice=1,
+        title="FXHoudini-MCP: Connect a Client",
+        details="\n".join(details),
+        details_label="Show commands",
+    )
+    if choice == 0:
+        import contextlib
+        import io
+
+        report = io.StringIO()
+        with contextlib.redirect_stdout(report), contextlib.redirect_stderr(report):
+            try:
+                installer.main(["--client-only"])
+            except SystemExit as exc:
+                print(exc)
+        hou.ui.displayMessage(
+            report.getvalue().strip(),
+            title="FXHoudini-MCP: Connect a Client",
+        )
 ]]></scriptCode>
       </scriptItem>
 

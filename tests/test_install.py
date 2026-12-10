@@ -73,6 +73,29 @@ def test_client_command_uses_absolute_interpreter():
     assert command[1:] == ["-m", "fxhoudinimcp"]
 
 
+def test_client_command_takes_the_studio_command(monkeypatch):
+    """A rez or conda wrapper is registered as given, not the cached interpreter."""
+    command = ["C:/rez/rez.exe", "env", "fxhoudinimcp", "--", "fxhoudinimcp"]
+    monkeypatch.setenv(inst.CLIENT_COMMAND_ENV, json.dumps(command))
+
+    assert inst.client_command() == command
+    assert inst.claude_code_add_argv()[-len(command) :] == command
+
+
+@pytest.mark.parametrize("value", ["not json", "[]", '"fxhoudinimcp"', '["rez", 3]', '["rez", ""]'])
+def test_client_command_refuses_an_unusable_studio_command(monkeypatch, value):
+    monkeypatch.setenv(inst.CLIENT_COMMAND_ENV, value)
+
+    with pytest.raises(SystemExit, match=inst.CLIENT_COMMAND_ENV):
+        inst.client_command()
+
+
+def test_client_command_ignores_an_empty_studio_command(monkeypatch):
+    monkeypatch.setenv(inst.CLIENT_COMMAND_ENV, "  ")
+
+    assert inst.client_command() == [sys.executable, "-m", "fxhoudinimcp"]
+
+
 def test_claude_code_argv_separates_options_from_command():
     """Everything after `--` is passed to the server untouched.
 

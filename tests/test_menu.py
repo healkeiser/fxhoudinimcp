@@ -10,6 +10,7 @@ from __future__ import annotations
 
 # Built-in
 import ast
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -65,7 +66,7 @@ def test_expected_items_exist():
     } <= ids
 
 
-def _run_item(item_id: str, port: int = 8100, running: bool = True) -> dict:
+def _run_item(item_id: str, port: int = 8100, running: bool = True, choice: int = 1) -> dict:
     """Execute a menu item against fake hou/startup modules, capturing the dialog.
 
     The menu only ever runs in a GUI Houdini, where hou.ui exists; hython has no
@@ -82,8 +83,11 @@ def _run_item(item_id: str, port: int = 8100, running: bool = True) -> dict:
             captured["clipboard"] = text
 
         def displayMessage(self, text, **kwargs):
-            captured["text"] = text
-            captured.update(kwargs)
+            captured.setdefault("messages", []).append(text)
+            if "text" not in captured:
+                captured["text"] = text
+                captured.update(kwargs)
+            return choice
 
     hou = types.ModuleType("hou")
     hou.ui = FakeUI()
@@ -113,6 +117,48 @@ def _run_item(item_id: str, port: int = 8100, running: bool = True) -> dict:
                 sys.modules[name] = module
         sys.modules.pop("fxhoudinimcp_server.startup", None)
     return captured
+
+
+_STUDIO = ["C:/rez/rez.exe", "env", "fxhoudinimcp", "--", "python", "-m", "fxhoudinimcp"]
+
+
+def test_connect_dialog_hands_out_the_studio_command(monkeypatch):
+    """A studio command is absolute, so it is safe to paste into a client."""
+    import os
+    import shlex
+    import subprocess
+
+    monkeypatch.setenv("FXHOUDINIMCP_CLIENT_COMMAND", json.dumps(_STUDIO))
+
+    dialog = _run_item("fxhoudinimcp_connect")
+
+    join = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    assert dialog["clipboard"] == join(
+        ["claude", "mcp", "add", "--scope", "user", "fxhoudini", "--", *_STUDIO]
+    )
+    assert dialog["buttons"] == ("Register now", "Close")
+    assert len(dialog["messages"]) == 1, "Close must register nothing"
+
+
+def test_connect_dialog_registers_the_studio_command_in_houdini(monkeypatch):
+    from fxhoudinimcp import install
+
+    asked = []
+    monkeypatch.setenv("FXHOUDINIMCP_CLIENT_COMMAND", json.dumps(_STUDIO))
+    monkeypatch.setattr(install, "main", lambda argv: asked.append(argv) or print("Registered."))
+
+    dialog = _run_item("fxhoudinimcp_connect", choice=0)
+
+    assert asked == [["--client-only"]]
+    assert dialog["messages"][-1] == "Registered."
+
+
+def test_connect_dialog_ignores_an_unreadable_studio_command(monkeypatch):
+    monkeypatch.setenv("FXHOUDINIMCP_CLIENT_COMMAND", "not json")
+
+    dialog = _run_item("fxhoudinimcp_connect")
+
+    assert dialog["clipboard"] == "python -m fxhoudinimcp install --client-only"
 
 
 def test_connect_dialog_recommends_the_self_correcting_command():

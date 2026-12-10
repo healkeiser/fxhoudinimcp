@@ -263,6 +263,7 @@ Every tool call is one undo step. Tools leave your selection, viewport camera an
 | `FXHOUDINIMCP_TIMEOUT` | `120` | Houdini | Seconds a command may run; `write_cache`, `start_render`, `cook_frame_range` and `press_button` have no deadline |
 | `FXHOUDINIMCP_TIMEOUT_<COMMAND>` | unset | Houdini | Per-command override: `FXHOUDINIMCP_TIMEOUT_TOPS_COOK_TOP_NODE=900` |
 | `FXHOUDINIMCP_OUTPUT_GRACE` | `2` | Houdini | Seconds a render or cache may take to show its file before it counts as not written |
+| `FXHOUDINIMCP_CLIENT_COMMAND` | unset | installer, menu | JSON array that `install` registers with clients instead of `<python> -m fxhoudinimcp`, for a studio that starts the server through a wrapper (rez, conda). Set in Houdini with `fxhoudinimcp` importable there, it makes **Connect a Client** offer **Register now** |
 | `HOUDINI_HOST` | `localhost` | client | Houdini host |
 | `HOUDINI_PORT` | scan 8100-8115 | client | Pin one Houdini port; switches off the scan |
 | `HOUDINI_TIMEOUT` | plugin timeout + 15 | client | Seconds the client waits for a command |
