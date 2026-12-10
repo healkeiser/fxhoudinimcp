@@ -317,6 +317,8 @@ def test_connect_dialog_in_studio_mode_shows_the_studio_command(monkeypatch):
     assert "in a terminal, not in Houdini" not in dialog["text"]
     assert "fxhoudinimcp install --client-only" not in dialog["details"]
     assert '"args": ["env", "fxhoudinimcp"' in dialog["details"]
+    for client in ("Claude Code:", "Codex:", "Copilot CLI:", "Gemini CLI:"):
+        assert client in dialog["details"]
 
 
 def test_connect_dialog_reports_a_registration_that_fails(monkeypatch):
