@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 # Internal
+import fxhoudinimcp.resources  # noqa: F401  (registers the resources)
 import fxhoudinimcp.tools  # noqa: F401  (registers all tools on import)
 from fxhoudinimcp._sdk import ToolError
 from fxhoudinimcp.errors import ConnectionError
@@ -25,3 +26,18 @@ def test_no_houdini_says_so():
 
 def test_an_unexpected_failure_names_its_type():
     assert tool_error_message(KeyError("hip")) == "KeyError: 'hip'"
+
+
+@pytest.mark.asyncio
+async def test_a_resource_with_no_houdini_says_so(monkeypatch):
+    from fxhoudinimcp import server
+
+    class NoHoudini:
+        async def execute(self, *args, **kwargs):
+            raise ConnectionError("Cannot connect to Houdini at http://localhost:8100.")
+
+    monkeypatch.setattr(server, "_bridge", NoHoudini())
+    with pytest.raises(Exception, match="Cannot connect to Houdini"):
+        await mcp.read_resource("houdini://scene/info")
+    with pytest.raises(Exception, match="Cannot connect to Houdini"):
+        await mcp.read_resource("houdini://scene/nodes/obj")

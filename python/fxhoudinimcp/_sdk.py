@@ -24,6 +24,7 @@ try:
     # mcp >= 2.0
     from mcp.server.mcpserver import Context as Context
     from mcp.server.mcpserver import MCPServer as Server
+    from mcp.server.mcpserver.exceptions import ResourceError as ResourceError
     from mcp.server.mcpserver.exceptions import ToolError as ToolError
     from mcp.shared.exceptions import MCPError as ProtocolError
 
@@ -32,6 +33,7 @@ except ImportError:  # pragma: no cover - depends on the installed mcp
     # mcp 1.x
     from mcp.server.fastmcp import Context as Context
     from mcp.server.fastmcp import FastMCP as Server
+    from mcp.server.fastmcp.exceptions import ResourceError as ResourceError
     from mcp.server.fastmcp.exceptions import ToolError as ToolError
     from mcp.shared.exceptions import McpError as ProtocolError  # noqa: F401
 

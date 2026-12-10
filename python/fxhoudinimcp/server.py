@@ -22,6 +22,7 @@ from fxhoudinimcp._loader import load_markdown
 # Third-party
 from fxhoudinimcp._sdk import (
     ProtocolError,
+    ResourceError,
     Server,
     ToolError,
     build_server,
@@ -240,7 +241,7 @@ def compact_json(result: dict) -> str:
 
 
 def tool_error_message(exc: Exception) -> str:
-    """The text the model reads for a failed tool.
+    """The text the model reads for a failed tool or resource.
 
     mcp 2 shows the model only "Error executing tool X" for anything but a
     ToolError, so "Cannot connect to Houdini" or Houdini's own refusal was lost.
@@ -248,6 +249,22 @@ def tool_error_message(exc: Exception) -> str:
     if isinstance(exc, FXHoudiniError):
         return str(exc)
     return f"{type(exc).__name__}: {exc}"
+
+
+def _telling(function, error: type[Exception]):
+    """Wrap `function` so a failure reaches the client as `error` with its text."""
+
+    @functools.wraps(function)
+    async def telling(*call_args, **call_kwargs):
+        try:
+            return await function(*call_args, **call_kwargs)
+        except (ToolError, ResourceError, ProtocolError):
+            raise
+        except Exception as exc:
+            logger.debug("%s failed", function.__name__, exc_info=True)
+            raise error(tool_error_message(exc)) from exc
+
+    return telling
 
 
 _sdk_tool = mcp.tool
@@ -264,16 +281,10 @@ def _compact_tool(*args, **kwargs):
     def decorator(function):
         @functools.wraps(function)
         async def compact(*call_args, **call_kwargs):
-            try:
-                result = await function(*call_args, **call_kwargs)
-            except (ToolError, ProtocolError):
-                raise
-            except Exception as exc:
-                if not isinstance(exc, FXHoudiniError):
-                    # Not a refusal we wrote: keep the traceback for the bug report.
-                    logger.warning("Tool %s failed", function.__name__, exc_info=True)
-                raise ToolError(tool_error_message(exc)) from exc
+            result = await telling(*call_args, **call_kwargs)
             return compact_json(result) if isinstance(result, dict) else result
+
+        telling = _telling(function, ToolError)
 
         # Resolved against the tool's own module: inspect.signature follows
         # __wrapped__ to string annotations ("Context"), and mcp 1.14 then
@@ -289,3 +300,19 @@ def _compact_tool(*args, **kwargs):
 
 
 mcp.tool = _compact_tool
+
+_sdk_resource = mcp.resource
+
+
+def _telling_resource(*args, **kwargs):
+    """mcp.resource(), registering a copy whose failure says why."""
+    register = _sdk_resource(*args, **kwargs)
+
+    def decorator(function):
+        register(_telling(function, ResourceError))
+        return function
+
+    return decorator
+
+
+mcp.resource = _telling_resource
