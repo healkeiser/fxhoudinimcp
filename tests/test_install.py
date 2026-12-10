@@ -425,7 +425,7 @@ def test_genuine_failure_is_reported(monkeypatch):
 
 
 def test_current_command_parses_the_human_output(monkeypatch):
-    """`claude mcp get` prints for humans, so only the Command: line is read."""
+    """`claude mcp get` prints for humans, so only Command: and Args: are read."""
     output = (
         "fxhoudini:\n"
         "  Scope: User config\n"
@@ -438,7 +438,10 @@ def test_current_command_parses_the_human_output(monkeypatch):
         "run",
         lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=output),
     )
-    assert inst.claude_code_current_command() == "C:\\Program Files\\Python311\\python.exe"
+    assert (
+        inst.claude_code_current_command()
+        == "C:\\Program Files\\Python311\\python.exe -m fxhoudinimcp"
+    )
 
 
 def test_current_command_none_when_not_registered(monkeypatch):
@@ -530,7 +533,9 @@ def test_a_stale_entry_is_repointed_not_reported(monkeypatch, capsys):
 def test_an_already_correct_entry_is_left_alone(monkeypatch):
     """Nothing to repoint, and nothing removed: no churn on a good config."""
     monkeypatch.setattr(inst, "claude_code_available", lambda: True)
-    monkeypatch.setattr(inst, "claude_code_current_command", lambda: inst.client_command()[0])
+    monkeypatch.setattr(
+        inst, "claude_code_current_command", lambda: " ".join(inst.client_command())
+    )
     calls = _runs(monkeypatch, 1)
 
     lines = inst.install_claude_code(dry_run=False)
@@ -866,3 +871,19 @@ def test_cline_entry_goes_where_cline_reads_it():
     # Issue #130: Cline 3 reads ~/.cline/data/settings, not VS Code's globalStorage.
     path = inst.JSON_CLIENTS["cline"][3]
     assert path == ("~", ".cline", "data", "settings", "cline_mcp_settings.json")
+
+
+def test_a_studio_command_differing_in_its_arguments_is_repointed(monkeypatch):
+    """Same rez executable, another request: the old one must not stay."""
+    monkeypatch.setenv(
+        inst.CLIENT_COMMAND_ENV, json.dumps(["C:/rez/rez.exe", "env", "fxhoudinimcp-3"])
+    )
+    monkeypatch.setattr(
+        inst, "claude_code_current_command", lambda: "C:/rez/rez.exe env fxhoudinimcp-2"
+    )
+    calls = _runs(monkeypatch, 0)
+
+    lines = inst.repoint_claude_code()
+
+    assert [c[:3] for c in calls] == [["claude", "mcp", "remove"], ["claude", "mcp", "add"]]
+    assert any("fxhoudinimcp-3" in line for line in lines)

@@ -360,8 +360,10 @@ def install_json_client(key: str, config: Path, command: list[str], dry_run: boo
     if dry_run:
         lines.append(f"  Would update {config}")
         if already is not None:
-            old = already.get("command")
-            lines.append(f"          repointing command from {old!r} to {command[0]!r}")
+            old = " ".join([str(already.get("command", "")), *map(str, already.get("args") or [])])
+            lines.append(
+                f"          repointing command from {old.strip()!r} to {' '.join(command)!r}"
+            )
             lines.append("          keeping every other key in the entry")
         lines += pinned_port_warning(already)
         return lines
@@ -444,20 +446,24 @@ def client_present_for_install(key: str) -> bool:
 
 
 def claude_code_current_command() -> str | None:
-    """The command Claude Code has registered for us, if any.
+    """The command line Claude Code has registered for us, if any.
 
     Read with `claude mcp get`, whose output is meant for humans, so this only
-    looks for the "Command:" line rather than trying to parse the whole thing.
+    joins its "Command:" and "Args:" lines rather than parsing the whole thing.
+    The arguments count: a studio command differs from another in them alone.
     Returns None when the server is not registered or the output is unfamiliar.
     """
     result = run_cli(["claude", "mcp", "get", SERVER_NAME])
     if result.returncode != 0:
         return None
+    found: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("Command:"):
-            return stripped.split(":", 1)[1].strip()
-    return None
+        key, _, value = line.strip().partition(":")
+        if key in ("Command", "Args") and key not in found:
+            found[key] = value.strip()
+    if "Command" not in found:
+        return None
+    return " ".join(filter(None, [found["Command"], found.get("Args", "")]))
 
 
 def _first_line(result: subprocess.CompletedProcess) -> str:
@@ -509,9 +515,9 @@ def repoint_claude_code() -> list[str]:
     old value is read and reported before anything changes.
     """
     current = claude_code_current_command()
-    wanted = client_command()[0]
+    wanted = " ".join(client_command())
     if current == wanted:
-        return ["  Claude Code already points at this Python. Nothing to do."]
+        return ["  Claude Code already runs this command. Nothing to do."]
 
     removal = claude_code_remove_argv()
     result = run_cli(removal)

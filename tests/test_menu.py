@@ -299,3 +299,37 @@ def test_connect_dialog_names_every_client_install_registers():
         assert key in details
     assert '"command": "<python>"' in details
     assert '"command": "python"' not in details
+
+
+def test_connect_dialog_ignores_a_studio_command_with_a_non_string(monkeypatch):
+    monkeypatch.setenv("FXHOUDINIMCP_CLIENT_COMMAND", '["rez", 3]')
+
+    dialog = _run_item("fxhoudinimcp_connect")
+
+    assert dialog["clipboard"] == "python -m fxhoudinimcp install --client-only"
+
+
+def test_connect_dialog_in_studio_mode_shows_the_studio_command(monkeypatch):
+    monkeypatch.setenv("FXHOUDINIMCP_CLIENT_COMMAND", json.dumps(_STUDIO))
+
+    dialog = _run_item("fxhoudinimcp_connect")
+
+    assert "in a terminal, not in Houdini" not in dialog["text"]
+    assert "fxhoudinimcp install --client-only" not in dialog["details"]
+    assert '"args": ["env", "fxhoudinimcp"' in dialog["details"]
+
+
+def test_connect_dialog_reports_a_registration_that_fails(monkeypatch):
+    from fxhoudinimcp import install
+
+    def main(argv):
+        print("Registered Claude Code.")
+        raise PermissionError("claude_desktop_config.json is read-only")
+
+    monkeypatch.setenv("FXHOUDINIMCP_CLIENT_COMMAND", json.dumps(_STUDIO))
+    monkeypatch.setattr(install, "main", main)
+
+    dialog = _run_item("fxhoudinimcp_connect", choice=0)
+
+    assert "Registered Claude Code." in dialog["messages"][-1]
+    assert "read-only" in dialog["messages"][-1]
