@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+# Built-in
+from importlib.metadata import version
+
 # Third-party
 import pytest
 
@@ -28,6 +31,10 @@ def test_an_unexpected_failure_names_its_type():
     assert tool_error_message(KeyError("hip")) == "KeyError: 'hip'"
 
 
+@pytest.mark.skipif(
+    version("mcp").startswith("2.0."),
+    reason="mcp 2.0 turns every resource failure into a ValueError of its own.",
+)
 @pytest.mark.asyncio
 async def test_a_resource_with_no_houdini_says_so(monkeypatch):
     from fxhoudinimcp import server
