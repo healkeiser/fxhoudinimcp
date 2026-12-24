@@ -10,6 +10,7 @@ from __future__ import annotations
 
 # Built-in
 import os
+import shutil
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "houdini", "scr
 
 # Internal
 import fxhoudinimcp_server.handlers.rendering_handlers as rendering  # noqa: E402
+from fxhoudinimcp_server import viewport_background  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -32,6 +34,16 @@ def _paths_as_written(monkeypatch):
         module = sys.modules.get("fxhoudinimcp_server.handlers." + name)
         if module is not None:
             monkeypatch.setattr(module.hou.text, "expandString", lambda s: s)
+
+
+@pytest.fixture(autouse=True)
+def _frames_are_not_images(monkeypatch):
+    # The flipbook stand-in writes empty files; only where they go matters here.
+    monkeypatch.setattr(
+        viewport_background,
+        "_write_opaque",
+        lambda source, target: shutil.copy(source, target),
+    )
 
 
 def _viewer(names, layout):

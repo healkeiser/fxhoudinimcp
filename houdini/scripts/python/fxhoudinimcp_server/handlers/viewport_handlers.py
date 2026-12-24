@@ -26,6 +26,7 @@ from fxhoudinimcp_server.ui import (
     viewer_context,
     viewer_stays_out_of_dops,
 )
+from fxhoudinimcp_server.viewport_background import opaque_capture
 
 logger = logging.getLogger(__name__)
 
@@ -936,16 +937,17 @@ def capture_screenshot(
 
         settings = pane_tab.flipbookSettings().stash()
         settings.frameRange((cur_frame, cur_frame))
-        settings.output(output_path)
         _no_mplay(settings)
         # The viewport as it is, not the stash's 1280x720.
         _size_flipbook(settings, None)
         # A selected object would be drawn with its selection outline.
-        with selection_hidden():
-            pane_tab.flipbook(viewport, settings)
-
-        # Handle frame number that flipbook may insert
-        actual_path = _find_flipbook_output(output_path, cur_frame)
+        with opaque_capture(output_path) as written:
+            settings.output(written)
+            with selection_hidden():
+                pane_tab.flipbook(viewport, settings)
+            # Handle frame number that flipbook may insert
+            found = _find_flipbook_output(written, cur_frame)
+        actual_path = found if written == output_path else output_path
     else:
         actual_path = output_path
         # For other pane types, use Qt widget grab
