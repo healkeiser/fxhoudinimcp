@@ -55,6 +55,7 @@ def editor(monkeypatch):
     """A Network Editor pane; hou.BoundingRect hands back its four numbers."""
     pane = MagicMock()
     pane.type.return_value = "NetworkEditor"
+    pane.qtParentWindow.return_value.isMinimized.return_value = False
     pane.visibleBounds.return_value = _rect(20.0, -70.0, 40.0, -50.0)
     monkeypatch.setattr(viewport.hou.ui, "paneTabs", lambda: [pane])
     monkeypatch.setattr(viewport.hou.paneTabType, "NetworkEditor", "NetworkEditor")

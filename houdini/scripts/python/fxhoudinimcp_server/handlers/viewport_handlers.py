@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import sys
 
 # Third-party
 import hou
@@ -26,6 +27,7 @@ from fxhoudinimcp_server.ui import (
     viewer_context,
     viewer_stays_out_of_dops,
 )
+from fxhoudinimcp_server.window_pixels import gl_widgets, grab_gl_window
 
 logger = logging.getLogger(__name__)
 
@@ -44,13 +46,56 @@ def _no_mplay(settings) -> None:
         settings.outputToMPlay(False)
 
 
+def _require_on_screen(pane_tab) -> None:
+    """Refuse a pane whose pixels are not there to be read.
+
+    A tab behind another one has the same screen rectangle as the tab in
+    front, so its capture was a picture of the other pane.
+    """
+    if not pane_tab.isCurrentTab():
+        raise RuntimeError(
+            f"Pane '{pane_tab.name()}' is behind another tab, so the capture would show that "
+            f"tab. Bring it to the front first: "
+            f"hou.ui.findPaneTab('{pane_tab.name()}').setIsCurrentTab()"
+        )
+    window = None
+    with contextlib.suppress(Exception):
+        window = pane_tab.qtParentWindow()
+    if window is not None and window.isMinimized():
+        raise RuntimeError(
+            f"Houdini's window is minimised, so pane '{pane_tab.name()}' is not drawn. "
+            f"Restore the window first."
+        )
+
+
+def _is_flat(image) -> bool:
+    """Whether a QPixmap or QImage is one colour throughout, sampled on a grid."""
+    if hasattr(image, "toImage"):
+        image = image.toImage()
+    first = image.pixel(0, 0)
+    return all(
+        image.pixel(x, y) == first
+        for y in range(0, image.height(), 5)
+        for x in range(0, image.width(), 5)
+    )
+
+
 def _capture_pane_tab_qt(pane_tab, output_path: str) -> None:
     """Capture a pane tab screenshot via Qt.
 
     Houdini 20.x exposed PaneTab.qtParentWidget(); Houdini 21 removed it
     in favor of qtParentWindow()/qtScreenGeometry(), so fall back to
     grabbing the pane's screen region.
+
+    Where Houdini draws its window with native OpenGL (22.0.508), Qt has no
+    pixels to give: grab() answers black. They are read from the X server
+    instead, see window_pixels.
+
+    Raises:
+        RuntimeError: the pane is behind another tab, its window is minimised,
+            or the image came out in one flat colour: no picture of the pane.
     """
+    _require_on_screen(pane_tab)
     pixmap = None
 
     if hasattr(pane_tab, "qtParentWidget"):
@@ -76,7 +121,18 @@ def _capture_pane_tab_qt(pane_tab, output_path: str) -> None:
             window = hou.qt.floatingPanelWindow(panel) if panel else hou.qt.mainWindow()
         if window is not None:
             local = QtCore.QRect(window.mapFromGlobal(rect.topLeft()), rect.size())
-            pixmap = window.grab(local)
+            if sys.platform.startswith("linux") and gl_widgets(window):
+                try:
+                    # None without a compositing manager: the screen grab below.
+                    pixmap = grab_gl_window(window, local)
+                except (OSError, RuntimeError) as exc:
+                    # Not the screen instead: with the window refused, what is
+                    # on screen there is another application's.
+                    raise RuntimeError(
+                        f"Cannot capture pane '{pane_tab.name()}': {exc}. Nothing was written."
+                    ) from exc
+            else:
+                pixmap = window.grab(local)
 
     if pixmap is None and hasattr(pane_tab, "qtScreenGeometry"):
         screens = QtGui.QGuiApplication.screens()
@@ -98,6 +154,12 @@ def _capture_pane_tab_qt(pane_tab, output_path: str) -> None:
         raise RuntimeError(
             f"Cannot capture pane '{pane_tab.name()}': no Qt capture API "
             f"available in this Houdini build."
+        )
+
+    if _is_flat(pixmap):
+        raise RuntimeError(
+            f"Capturing pane '{pane_tab.name()}' gave one flat colour, not the pane. "
+            f"Nothing was written."
         )
 
     if not pixmap.save(output_path):
@@ -1029,14 +1091,16 @@ def capture_network_editor(
     if out_dir and not os.path.isdir(out_dir):
         os.makedirs(out_dir, exist_ok=True)
 
-    network_editor = None
-    for pane_tab in hou.ui.paneTabs():
-        if pane_tab.type() == hou.paneTabType.NetworkEditor:
-            network_editor = pane_tab
-            break
-
-    if network_editor is None:
+    editors = [
+        pane_tab
+        for pane_tab in hou.ui.paneTabs()
+        if pane_tab.type() == hou.paneTabType.NetworkEditor
+    ]
+    if not editors:
         raise RuntimeError("No Network Editor pane found.")
+    # One in front of its pane if there is one: a covered tab has no pixels.
+    network_editor = next((e for e in editors if e.isCurrentTab()), editors[0])
+    _require_on_screen(network_editor)
 
     # Navigate to the specified node if provided
     node_bounds = None
