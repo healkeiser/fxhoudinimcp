@@ -119,9 +119,97 @@ def template_labels(templates) -> dict[str, str]:
     return labels
 
 
+_SIGNATURE_TAG = "sidefx::shader_parmname"
+
+
+def _current_signature(node: hou.Node) -> str | None:
+    """The signature a MaterialX-style VOP is currently typed as, or None.
+
+    Only hou.VopNode has currentSignatureName(). "default" is the bare
+    parameter set. Any other value means the live parameters are the
+    "<name>_<signature>" ones and the bare "<name>" is a phantom: it exists,
+    it evaluates, and nothing in the shader reads it. The typed
+    parameters carry the tag sidefx::shader_parmname naming their base.
+    """
+    getter = getattr(node, "currentSignatureName", None)
+    if getter is None:
+        return None
+    try:
+        signature = getter()
+    except Exception:
+        return None
+    # Anything but a real name (a mock, None, an object) means "no signature".
+    return signature if isinstance(signature, str) and signature else None
+
+
+def _signature_alias(node: hou.Node, parm_name: str) -> tuple[str, str] | None:
+    """(typed_name, signature) when *parm_name* is a base whose live parameter
+    under the node's current signature is "<parm_name>_<signature>"."""
+    signature = _current_signature(node)
+    if not signature or signature == "default":
+        return None
+    typed = f"{parm_name}_{signature}"
+    if node.parmTuple(typed) is None and node.parm(typed) is None:
+        return None
+    return typed, signature
+
+
+def _signature_note(requested: str, resolved: str, signature: str) -> dict[str, str]:
+    return {
+        "requested": requested,
+        "resolved": resolved,
+        "signature": signature,
+        "short": (
+            f"'{requested}' is the default signature's phantom; the node is typed "
+            f"'{signature}', whose live parameter is '{resolved}'"
+        ),
+    }
+
+
+def _is_live_for_signature(node: hou.Node, parm: hou.Parm, signature: str | None) -> bool:
+    """Whether *parm* belongs to the node's current signature.
+
+    A typed parameter (tagged with its base name) is live only under its own
+    signature; a bare name that has a typed sibling for the current signature
+    is the phantom and is not.
+    """
+    if not signature:
+        return True
+    name = parm.name()
+    try:
+        base = parm.parmTemplate().tags().get(_SIGNATURE_TAG)
+    except Exception:
+        base = None
+    if base:
+        # The whole tuple name: "in1_color3FA" also starts with "in1_color3".
+        return signature != "default" and parm.tuple().name() == f"{base}_{signature}"
+    if signature == "default":
+        return True
+    typed = f"{name}_{signature}"
+    return node.parmTuple(typed) is None and node.parm(typed) is None
+
+
 def _resolve_parm(node_path: str, parm_name: str) -> hou.Parm:
-    """Return the hou.Parm on *node_path* named *parm_name* or raise."""
+    """Return the hou.Parm on *node_path* named *parm_name* or raise.
+
+    On a VOP typed by signature, a base name resolves to the live typed
+    parameter; when that is a tuple there is no single Parm to return and the
+    error names the components.
+    """
     node = _resolve_node(node_path)
+    alias = _signature_alias(node, parm_name)
+    if alias is not None:
+        typed, signature = alias
+        parm = node.parm(typed)
+        if parm is not None:
+            return parm
+        components = [p.name() for p in node.parmTuple(typed)]
+        raise ValueError(
+            f"Parameter '{parm_name}' on '{node_path}' is the default signature's "
+            f"phantom: the node is typed '{signature}' and its live parameter is the "
+            f"tuple '{typed}' with components {components}. Name one component, "
+            f"pass a list to set_parameter, or read it with get_parameter / get_parameters."
+        )
     parm = node.parm(parm_name)
     if parm is None:
         # No full name list: on a Pyro Solver it was 14.5 KB, sent on every
@@ -345,14 +433,46 @@ def _template_to_dict(pt: hou.ParmTemplate) -> dict[str, Any]:
 
 
 def _get_parameter(node_path: str, parm_name: str, **_: Any) -> dict[str, Any]:
-    """Get the current value, expression, keyframe info, and metadata of a parameter."""
+    """Get the current value, expression, keyframe info, and metadata of a parameter.
+
+    On a VOP typed by signature (MaterialX), a base name such as "in2" is
+    answered with the live "<name>_<signature>" parameter and the swap is
+    reported in signature_substitution; a tuple comes back as a list with its
+    component names.
+    """
+    node = _resolve_node(node_path)
+    alias = _signature_alias(node, parm_name)
+    note = None
+    if alias is not None:
+        typed, signature = alias
+        note = _signature_note(parm_name, typed, signature)
+        parm_tuple = node.parmTuple(typed)
+        if parm_tuple is not None and node.parm(typed) is None:
+            return {
+                "node_path": node_path,
+                "parm_name": typed,
+                "requested_name": parm_name,
+                "signature": signature,
+                "signature_substitution": note,
+                "value": [_serialize_value(p.eval()) for p in parm_tuple],
+                "raw_value": [_serialize_value(p.rawValue()) for p in parm_tuple],
+                "parm_type": _parm_type_name(parm_tuple.parmTemplate()),
+                "components": [p.name() for p in parm_tuple],
+                "is_locked": any(p.isLocked() for p in parm_tuple),
+                "is_at_default": parm_tuple.isAtDefault(),
+                "expressions": {
+                    p.name(): expression for p in parm_tuple if (expression := _expression_of(p))
+                },
+                "keyframe_count": sum(len(p.keyframes()) for p in parm_tuple),
+            }
+
     parm = _resolve_parm(node_path, parm_name)
     pt = parm.parmTemplate()
 
     data_parm = _data_parm_value(parm, pt)
     result: dict[str, Any] = {
         "node_path": node_path,
-        "parm_name": parm_name,
+        "parm_name": parm.name(),
         "value": data_parm["value"] if data_parm else _serialize_value(parm.eval()),
         "raw_value": _serialize_value(parm.rawValue()),
         "parm_type": _parm_type_name(pt),
@@ -373,6 +493,11 @@ def _get_parameter(node_path: str, parm_name: str, **_: Any) -> dict[str, Any]:
     # Keyframes
     keyframes = parm.keyframes()
     result["keyframe_count"] = len(keyframes)
+
+    if note is not None:
+        result["requested_name"] = parm_name
+        result["signature"] = note["signature"]
+        result["signature_substitution"] = note
 
     return result
 
@@ -762,6 +887,10 @@ def _set_tuple(
     for a single parm, per component: which kept an expression, which wrote
     through a channel reference, and the raw text of String components.
     """
+    # A base name on a node typed by signature means the live typed tuple.
+    alias = _signature_alias(node, parm_name)
+    if alias is not None:
+        parm_name = alias[0]
     parm_tuple = node.parmTuple(parm_name)
     if parm_tuple is None:
         return None, {}
@@ -864,22 +993,25 @@ def _set_parameter(
     **_: Any,
 ) -> dict[str, Any]:
     """Set a parameter value, auto-detecting the appropriate type."""
+    node = _resolve_node(node_path)
+    alias = _signature_alias(node, parm_name)
+    note = _signature_note(parm_name, alias[0], alias[1]) if alias is not None else None
+
     if isinstance(value, (list, tuple)):
         new_value, report = _set_tuple(
-            _resolve_node(node_path),
-            parm_name,
-            value,
-            bool(override_expression),
-            bool(run_callbacks),
+            node, parm_name, value, bool(override_expression), bool(run_callbacks)
         )
         if new_value is not None:
             result: dict[str, Any] = {
                 "node_path": node_path,
-                "parm_name": parm_name,
+                "parm_name": alias[0] if alias else parm_name,
                 "new_value": new_value,
             }
             result.update(report)
-            if cache := dop_cache_note([_resolve_node(node_path)]):
+            if note is not None:
+                result["requested_name"] = parm_name
+                result["signature_substitution"] = note
+            if cache := dop_cache_note([node]):
                 result["simulation_cache"] = cache
             return result
 
@@ -893,8 +1025,14 @@ def _set_parameter(
             raise ValueError(reason) from None
         raise
 
-    result = {"node_path": node_path, "parm_name": parm_name}
+    result = {
+        "node_path": node_path,
+        "parm_name": parm.name(),
+    }
     result.update(written)
+    if note is not None:
+        result["requested_name"] = parm_name
+        result["signature_substitution"] = note
     if cache := dop_cache_note([parm.node()]):
         result["simulation_cache"] = cache
     return result
@@ -1957,6 +2095,7 @@ def _get_parameters(
     node_path: str | None = None,
     patterns: list[str] | str | None = None,
     include_defaults: bool = False,
+    all_signatures: bool = False,
     inside: str | None = None,
     recursive: bool = False,
     node_type: str | None = None,
@@ -1985,6 +2124,8 @@ def _get_parameters(
         include_defaults: Also report whether each value is still the default,
             and, where it differs, the default itself (`default`, and
             `default_expression` when the template has one).
+        all_signatures: Report parameters of every signature, not just the
+            live one.
         inside: A network to read instead of one node; answers `rows`.
         recursive: With *inside*, every descendant, not only the children.
         node_type: With *inside*, only nodes of this type name.
@@ -2014,6 +2155,7 @@ def _get_parameters(
             inside,
             patterns,
             include_defaults,
+            all_signatures,
             recursive,
             node_type,
             include_locked_assets,
@@ -2031,9 +2173,14 @@ def _get_parameters(
         patterns = [patterns]
     lowered = [p.lower() for p in patterns] if patterns else None
 
+    signature = _current_signature(node)
+    skipped_signatures = 0
     values: dict[str, Any] = {}
     matched = 0
     for parm in node.parms():
+        if not all_signatures and not _is_live_for_signature(node, parm, signature):
+            skipped_signatures += 1
+            continue
         # A folder stores its open tab: a switched tab read as "changed".
         if (non_default_only or needle is not None) and _valueless(parm):
             continue
@@ -2063,6 +2210,11 @@ def _get_parameters(
         "returned": len(values),
         "truncated": matched > len(values),
         "parameters": values,
+        **(
+            {"signature": signature, "skipped_other_signatures": skipped_signatures}
+            if signature is not None
+            else {}
+        ),
     }
 
 
@@ -2097,6 +2249,7 @@ def _sweep_parameters(
     inside: str,
     patterns: list[str] | str | None,
     include_defaults: bool,
+    all_signatures: bool,
     recursive: bool,
     node_type: str | None,
     include_locked_assets: bool = False,
@@ -2155,7 +2308,10 @@ def _sweep_parameters(
             continue
         scanned += 1
         hit = False
+        signature = _current_signature(node)
         for parm in node.parms():
+            if not all_signatures and not _is_live_for_signature(node, parm, signature):
+                continue
             # A button or a tab folder matched by label has no value to report.
             if _valueless(parm):
                 continue

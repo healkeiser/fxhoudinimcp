@@ -26,6 +26,12 @@ async def get_parameter(ctx: Context, node_path: str, parm_name: str) -> dict:
     A ramp reads as {"type": "Ramp", "basis", "keys", "values", "is_color"},
     which set_parameters and build_network take back as it is.
 
+    On a MaterialX VOP typed by signature, a base name such as "in2" is
+    answered with the live "<name>_<signature>" parameter (a tuple comes back
+    as a list with its component names) and the swap is reported in
+    signature_substitution; the bare name is the default signature's phantom,
+    which evaluates but is not what the shader reads.
+
     Args:
         node_path: Node path.
         parm_name: Parameter name.
@@ -541,6 +547,7 @@ async def get_parameters(
     node_path: str | None = None,
     patterns: list[str] | None = None,
     include_defaults: bool = False,
+    all_signatures: bool = False,
     inside: str | None = None,
     recursive: bool = False,
     node_type: str | None = None,
@@ -560,6 +567,9 @@ async def get_parameters(
     unexpanded" comes back as `rows` of {node, parm, value, raw_value}, up to
     2000 rows. `raw_value` is the unexpanded text ($JOB/...), shown when it
     differs from the value, exactly as for a single node.
+
+    On a VOP typed by signature (MaterialX) only the live signature's
+    parameters are reported; all_signatures=True restores the full sweep.
 
     Args:
         node_path: Node to read.
@@ -603,4 +613,6 @@ async def get_parameters(
             params["node_type"] = node_type
         if include_locked_assets:
             params["include_locked_assets"] = True
+    if all_signatures:
+        params["all_signatures"] = True
     return await bridge.execute("parameters.get_parameters", params)
