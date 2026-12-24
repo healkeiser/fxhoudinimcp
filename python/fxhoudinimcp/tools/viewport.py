@@ -235,6 +235,9 @@ async def capture_screenshot(
 ) -> dict:
     """Capture a screenshot of the viewport or a specific pane tab.
 
+    A pane behind another tab, a minimised window or a flat one-colour image
+    is an error, not a capture.
+
     The image is written to disk only; open ``output_path`` with your file
     reader to look at it. Prefer get_geometry_info, get_node_info or
     get_scene_summary unless visual confirmation is genuinely needed.
@@ -274,6 +277,9 @@ async def capture_network_editor(
     node_path: str | None = None,
 ) -> dict:
     """Capture a screenshot of the network editor.
+
+    A pane behind another tab, a minimised window or a flat one-colour image
+    is an error, not a capture.
 
     With node_path the view is put on that node at once (no animated flight),
     and the reply says what the frame shows: visible_bounds, node_bounds and
