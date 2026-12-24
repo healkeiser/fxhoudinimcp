@@ -39,6 +39,7 @@ from fxhoudinimcp_server.ui import (
     viewer_context,
     viewer_stays_out_of_dops,
 )
+from fxhoudinimcp_server.viewport_background import opaque_capture
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,6 @@ def render_viewport(
     settings = scene_viewer.flipbookSettings().stash()
     _no_mplay(settings)
     settings.frameRange((cur_frame, cur_frame))
-    settings.output(output_path)
 
     if resolution is not None and len(resolution) != 2:
         raise ValueError("resolution must be a list of [width, height]")
@@ -153,11 +153,13 @@ def render_viewport(
 
     # Use the flipbook approach for a single-frame capture
     # A selected object would be drawn with its selection outline.
-    with selection_hidden():
-        scene_viewer.flipbook(viewport, settings)
-
-    # Handle frame number that flipbook may insert into the filename
-    actual_path = _find_flipbook_output(output_path, cur_frame)
+    with opaque_capture(output_path) as written:
+        settings.output(written)
+        with selection_hidden():
+            scene_viewer.flipbook(viewport, settings)
+        # Handle frame number that flipbook may insert into the filename
+        found = _find_flipbook_output(written, cur_frame)
+    actual_path = found if written == output_path else output_path
 
     return {
         "success": True,
@@ -228,13 +230,16 @@ def render_quad_view(
 
             _no_mplay(settings)
             settings.frameRange((hou.frame(), hou.frame()))
-            settings.output(vp_output)
 
             _size_flipbook(settings, resolution)
 
-            with selection_hidden():
-                scene_viewer.flipbook(vp, settings)
-            vp_output = _find_flipbook_output(vp_output, hou.frame())
+            with opaque_capture(vp_output) as written:
+                settings.output(written)
+                with selection_hidden():
+                    scene_viewer.flipbook(vp, settings)
+                found = _find_flipbook_output(written, hou.frame())
+            if written == vp_output:
+                vp_output = found
             saved_files.append(
                 {
                     "viewport": vp_name,
