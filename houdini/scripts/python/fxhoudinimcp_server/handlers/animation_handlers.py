@@ -33,7 +33,13 @@ def _get_parm(node_path: str, parm_name: str) -> hou.Parm:
 
 
 def _keyframe_to_dict(key: hou.Keyframe) -> dict:
-    """Convert a hou.Keyframe to a plain Python dict."""
+    """Convert a hou.Keyframe to a plain Python dict.
+
+    ``in_slope`` / ``in_accel`` are ``None`` when that side is *tied* to the
+    outgoing side (Houdini raises ``KeyframeValueNotSet`` for a tied side), so
+    the companion ``slope_tied`` / ``accel_tied`` flags say whether ``None``
+    means "mirrors the outgoing handle" or "not set at all".
+    """
     result = {
         "frame": key.frame(),
         "value": key.value(),
@@ -59,7 +65,121 @@ def _keyframe_to_dict(key: hou.Keyframe) -> dict:
         result["in_accel"] = key.inAccel()
     except Exception:
         result["in_accel"] = None
+    for field, method in (
+        ("slope_tied", "isSlopeTied"),
+        ("accel_tied", "isAccelTied"),
+        ("slope_auto", "isSlopeAuto"),
+        ("in_slope_auto", "isInSlopeAuto"),
+        ("accel_ratio", "isAccelInterpretedAsRatio"),
+    ):
+        try:
+            result[field] = bool(getattr(key, method)())
+        except Exception:
+            result[field] = None
     return result
+
+
+def _build_keyframe(spec: dict) -> hou.Keyframe:
+    """Build a hou.Keyframe from a plain dict describing both tangent sides.
+
+    Recognised keys: ``frame``, ``value``, ``expression``, ``slope``, ``accel``,
+    ``in_slope``, ``in_accel``, ``slope_auto``, ``in_slope_auto``,
+    ``tie_handles``, ``accel_ratio``.
+
+    Order matters: ``setInSlope`` / ``setInAccel`` untie the handle, so they run
+    after the outgoing side; ``tie_handles=True`` re-ties and therefore runs last.
+    """
+    frame = spec.get("frame")
+    value = spec.get("value")
+    if frame is None or value is None:
+        raise hou.OperationFailed(f"Each keyframe must have 'frame' and 'value'. Got: {spec}")
+
+    in_slope = spec.get("in_slope")
+    in_accel = spec.get("in_accel")
+    tie_handles = spec.get("tie_handles")
+
+    if tie_handles is True and (in_slope is not None or in_accel is not None):
+        raise hou.OperationFailed(
+            "tie_handles=True ties the incoming handle to the outgoing one, so "
+            "in_slope/in_accel would be discarded. Pass one or the other."
+        )
+    if tie_handles is False and in_slope is None and in_accel is None:
+        raise hou.OperationFailed(
+            "tie_handles=False unties the incoming handle, which only means "
+            "something once it has its own values: pass in_slope and/or in_accel."
+        )
+
+    key = hou.Keyframe()
+    key.setFrame(float(frame))
+    key.setValue(float(value))
+
+    expression = spec.get("expression")
+    if expression is not None:
+        key.setExpression(str(expression))
+
+    accel_ratio = spec.get("accel_ratio")
+    if accel_ratio is not None:
+        key.interpretAccelAsRatio(bool(accel_ratio))
+
+    slope = spec.get("slope")
+    if slope is not None:
+        key.setSlope(float(slope))
+    accel = spec.get("accel")
+    if accel is not None:
+        key.setAccel(float(accel))
+
+    if in_slope is not None:
+        key.setInSlope(float(in_slope))
+    if in_accel is not None:
+        key.setInAccel(float(in_accel))
+
+    slope_auto = spec.get("slope_auto")
+    if slope_auto is not None:
+        key.setSlopeAuto(bool(slope_auto))
+    in_slope_auto = spec.get("in_slope_auto")
+    if in_slope_auto is not None:
+        key.setInSlopeAuto(bool(in_slope_auto))
+
+    if tie_handles is True:
+        key.unsetInSlope()
+        key.unsetInAccel()
+
+    return key
+
+
+def _tangent_warnings(spec: dict, applied: dict | None) -> list:
+    """Flag the silent trap: a slope with zero acceleration is still a line.
+
+    A fresh ``hou.Keyframe`` carries ``accel = 0``, which collapses the bezier
+    handle to zero length — the segment then interpolates linearly no matter
+    what slope was asked for, and nothing says so.
+    """
+    if not applied:
+        return []
+    expression = applied.get("expression")
+    if expression not in (None, "", "bezier()"):
+        return []
+    touched_slope = any(
+        spec.get(name) is not None for name in ("slope", "in_slope", "slope_auto", "in_slope_auto")
+    )
+    if not touched_slope:
+        return []
+    if applied.get("accel") or applied.get("in_accel"):
+        return []
+    return [
+        "Tangent slope was set but acceleration is 0 on both sides: a new "
+        "keyframe defaults to accel=0, which collapses the tangent handle to "
+        "zero length and makes the segment interpolate linearly. Pass accel / "
+        "in_accel (0.3-1.0 is a usual range) for the slope to shape the curve."
+    ]
+
+
+def _read_back_keyframe(parm: hou.Parm, frame: float) -> dict | None:
+    """Return the keyframe Houdini actually stored at ``frame``, as a dict."""
+    for key in parm.keyframes():
+        if abs(key.frame() - float(frame)) < 0.0001:
+            return _keyframe_to_dict(key)
+    return None
 
 
 ###### Handlers
@@ -72,19 +192,32 @@ def _set_keyframe(
     value: float,
     slope: float | None = None,
     accel: float | None = None,
+    in_slope: float | None = None,
+    in_accel: float | None = None,
+    slope_auto: bool | None = None,
+    in_slope_auto: bool | None = None,
+    tie_handles: bool | None = None,
+    accel_ratio: bool | None = None,
+    expression: str | None = None,
 ) -> dict:
-    """Set a single keyframe on a parameter."""
+    """Set a single keyframe on a parameter, both tangent sides included."""
     parm = _get_parm(node_path, parm_name)
 
-    key = hou.Keyframe()
-    key.setFrame(frame)
-    key.setValue(value)
-    if slope is not None:
-        key.setSlope(slope)
-    if accel is not None:
-        key.setAccel(accel)
-
-    parm.setKeyframe(key)
+    spec = {
+        "frame": frame,
+        "value": value,
+        "slope": slope,
+        "accel": accel,
+        "in_slope": in_slope,
+        "in_accel": in_accel,
+        "slope_auto": slope_auto,
+        "in_slope_auto": in_slope_auto,
+        "tie_handles": tie_handles,
+        "accel_ratio": accel_ratio,
+        "expression": expression,
+    }
+    parm.setKeyframe(_build_keyframe(spec))
+    applied = _read_back_keyframe(parm, frame)
 
     return {
         "node_path": node_path,
@@ -93,6 +226,10 @@ def _set_keyframe(
         "value": value,
         "slope": slope,
         "accel": accel,
+        "in_slope": in_slope,
+        "in_accel": in_accel,
+        "keyframe": applied,
+        "warnings": _tangent_warnings(spec, applied),
         "status": "keyframe_set",
     }
 
@@ -104,42 +241,32 @@ def _set_keyframes(
 ) -> dict:
     """Batch-set multiple keyframes on a parameter.
 
-    Each entry in keyframes is a dict with keys: frame, value, and
-    optionally slope and accel.
+    Each entry is a dict taking the same keys as ``_set_keyframe``: ``frame``,
+    ``value``, ``slope``, ``accel``, ``in_slope``, ``in_accel``, ``slope_auto``,
+    ``in_slope_auto``, ``tie_handles``, ``accel_ratio``, ``expression``.
     """
     parm = _get_parm(node_path, parm_name)
 
     if not keyframes:
         raise hou.OperationFailed("keyframes list must not be empty.")
 
-    set_count = 0
     for kf_data in keyframes:
-        frame = kf_data.get("frame")
-        value = kf_data.get("value")
-        if frame is None or value is None:
-            raise hou.OperationFailed(
-                f"Each keyframe must have 'frame' and 'value'. Got: {kf_data}"
-            )
-
-        key = hou.Keyframe()
-        key.setFrame(float(frame))
-        key.setValue(float(value))
-
-        kf_slope = kf_data.get("slope")
-        if kf_slope is not None:
-            key.setSlope(float(kf_slope))
-
-        kf_accel = kf_data.get("accel")
-        if kf_accel is not None:
-            key.setAccel(float(kf_accel))
-
-        parm.setKeyframe(key)
-        set_count += 1
+        parm.setKeyframe(_build_keyframe(kf_data))
+    # Read back only once every key is in: an auto slope is computed from the
+    # neighbouring keys, and a key read right after its own write has none yet.
+    applied_keys = []
+    warnings = []
+    for kf_data in keyframes:
+        applied = _read_back_keyframe(parm, kf_data.get("frame"))
+        applied_keys.append(applied)
+        warnings.extend(_tangent_warnings(kf_data, applied))
 
     return {
         "node_path": node_path,
         "parm_name": parm_name,
-        "keyframes_set": set_count,
+        "keyframes_set": len(applied_keys),
+        "keyframes": applied_keys,
+        "warnings": sorted(set(warnings)),
         "status": "keyframes_set",
     }
 

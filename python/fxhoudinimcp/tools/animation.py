@@ -21,16 +21,43 @@ async def set_keyframe(
     value: float,
     slope: float | None = None,
     accel: float | None = None,
+    in_slope: float | None = None,
+    in_accel: float | None = None,
+    slope_auto: bool | None = None,
+    in_slope_auto: bool | None = None,
+    tie_handles: bool | None = None,
+    accel_ratio: bool | None = None,
+    expression: str | None = None,
 ) -> dict:
-    """Set a single keyframe on a parameter.
+    """Set a single keyframe on a parameter, with full tangent control.
+
+    A keyframe has TWO tangent handles: outgoing (slope/accel) and incoming
+    (in_slope/in_accel). Setting an in_* value unties that handle from the
+    outgoing one — that is the "untie handles" gesture of the Animation Editor.
+
+    Trap: a fresh keyframe has accel = 0, which collapses the handle to zero
+    length, so the segment interpolates LINEARLY however you set the slope.
+    Give accel/in_accel (0.3-1.0 typically) or slope_auto=True for eases to
+    appear at all. The result echoes the keyframe Houdini actually stored
+    ("keyframe") plus any "warnings".
 
     Args:
         node_path: Node path.
         parm_name: Parameter name.
         frame: Frame number.
         value: Value at this keyframe.
-        slope: Tangent slope.
-        accel: Acceleration.
+        slope: Tangent slope leaving the keyframe.
+        accel: Handle length (acceleration) leaving the keyframe.
+        in_slope: Tangent slope entering the keyframe; unties the handles.
+        in_accel: Handle length entering the keyframe; unties the handles.
+        slope_auto: Let Houdini compute the outgoing slope (smooth tangent).
+        in_slope_auto: Let Houdini compute the incoming slope.
+        tie_handles: True re-ties the incoming handle to the outgoing one
+            (mutually exclusive with in_slope/in_accel).
+        accel_ratio: Keep in/out accelerations at a fixed ratio when the
+            keyframe is later edited in the Animation Editor.
+        expression: Interpolation function — "bezier()" (default), "linear()",
+            "constant()" for a hold, "ease()", "cubic()".
     """
     bridge = _get_bridge(ctx)
     params: dict[str, Any] = {
@@ -39,10 +66,18 @@ async def set_keyframe(
         "frame": frame,
         "value": value,
     }
-    if slope is not None:
-        params["slope"] = slope
-    if accel is not None:
-        params["accel"] = accel
+    optional: dict[str, Any] = {
+        "slope": slope,
+        "accel": accel,
+        "in_slope": in_slope,
+        "in_accel": in_accel,
+        "slope_auto": slope_auto,
+        "in_slope_auto": in_slope_auto,
+        "tie_handles": tie_handles,
+        "accel_ratio": accel_ratio,
+        "expression": expression,
+    }
+    params.update({k: v for k, v in optional.items() if v is not None})
     return await bridge.execute("animation.set_keyframe", params)
 
 
@@ -53,12 +88,18 @@ async def set_keyframes(
     parm_name: str,
     keyframes: list[dict],
 ) -> dict:
-    """Batch-set multiple keyframes on a parameter.
+    """Batch-set multiple keyframes on a parameter, with full tangent control.
+
+    Each entry takes the same keys as set_keyframe, including the incoming
+    tangent side — same trap applies: without accel/in_accel the handles have
+    zero length and the curve stays linear whatever the slope says.
 
     Args:
         node_path: Node path.
         parm_name: Parameter name.
-        keyframes: List of dicts with "frame", "value", and optionally "slope"/"accel".
+        keyframes: List of dicts with "frame", "value", and optionally
+            "slope", "accel", "in_slope", "in_accel", "slope_auto",
+            "in_slope_auto", "tie_handles", "accel_ratio", "expression".
     """
     bridge = _get_bridge(ctx)
     return await bridge.execute(
