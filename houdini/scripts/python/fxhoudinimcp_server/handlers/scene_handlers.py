@@ -67,9 +67,12 @@ def get_scene_info() -> dict:
         category = child.type().category().name()
         node_counts[category] = node_counts.get(category, 0) + 1
 
-    # Memory usage (in MB)
+    # Resident memory of this process, in bytes. HOM has no reader for it:
+    # hou.ui.memoryUsageMessage() never existed, so this was always null.
     try:
-        mem_bytes = hou.ui.memoryUsageMessage()  # type: ignore[attr-defined]
+        import psutil
+
+        mem_bytes = int(psutil.Process().memory_info().rss)
     except Exception:
         mem_bytes = None
 
