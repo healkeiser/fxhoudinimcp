@@ -8,7 +8,6 @@ the reader's own page. Qt is mocked here; the pixels were checked on Houdini
 from __future__ import annotations
 
 # Built-in
-import array
 import os
 import sys
 from types import ModuleType
@@ -115,27 +114,19 @@ def test_render_viewport_and_the_quad_view(opaque, tmp_path):
     assert one["file_exists"] is True and quad["success"] is True
 
 
-def test_the_alpha_goes_and_the_rows_are_turned_over(monkeypatch, tmp_path):
-    # Two rows of one pixel; Houdini hands over the bottom one first.
-    frame = array.array("f", [0.1, 0.1, 0.1, 0.0, 0.9, 0.9, 0.9, 0.25])
-    saved = {}
-    monkeypatch.setattr(background.hou, "imageResolution", lambda path: (1, 2))
-    monkeypatch.setattr(
-        background.hou, "loadImageDataFromFile", lambda path, depth: frame.tobytes()
-    )
-    monkeypatch.setattr(
-        background.hou,
-        "saveImageDataToFile",
-        lambda data, width, height, path: saved.update(data=list(data), size=(width, height)),
-    )
+def test_alpha_is_dropped_rows_turned_over_and_colours_encoded(monkeypatch):
+    numpy = pytest.importorskip("numpy")
     pyside = ModuleType("PySide6")
     pyside.QtGui = MagicMock()
-    image = pyside.QtGui.QImage.return_value.convertToFormat.return_value
-    image.isNull.return_value = False
     monkeypatch.setitem(sys.modules, "PySide6", pyside)
+    # Two rows of one pixel, the bottom one first: transparent mid grey, then
+    # a value over 1 under a partial alpha.
+    frame = numpy.array([0.2140, 0.0, 1.0, 0.0, 4.0, 0.002, -1.0, 0.25], numpy.float32)
+    monkeypatch.setattr(background.hou, "imageResolution", lambda path: (1, 2))
+    monkeypatch.setattr(background.hou, "loadImageDataFromFile", lambda *a: frame.tobytes())
 
-    background._write_opaque("frame.exr", str(tmp_path / "shot.png"))
+    background._write_opaque("frame.exr", "/tmp/shot.png")
 
-    assert saved["data"] == pytest.approx([0.9, 0.9, 0.9, 1.0, 0.1, 0.1, 0.1, 1.0])
-    assert saved["size"] == (1, 2)
-    image.save.assert_called_once_with(str(tmp_path / "shot.png"))
+    raw, width, height, stride = pyside.QtGui.QImage.call_args.args[:4]
+    assert (width, height, stride) == (1, 2, 4)
+    assert list(raw) == [255, 7, 0, 255, 127, 0, 255, 255]
